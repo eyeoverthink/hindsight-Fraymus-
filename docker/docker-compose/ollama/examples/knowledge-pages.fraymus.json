@@ -1,0 +1,37 @@
+{
+  "pages": [
+    {
+      "name": "User Profile",
+      "source_query": "What do we know about this user? What are their preferences, important people, the platforms they use, and how do they like to be helped?",
+      "max_tokens": 2048,
+      "trigger": {
+        "mode": "delta",
+        "fact_types": ["observation"],
+        "exclude_mental_models": true,
+        "refresh_after_consolidation": true
+      }
+    },
+    {
+      "name": "Routines & Schedule",
+      "source_query": "What are the user's daily and weekly routines, recurring events, and schedule constraints? When and how do they like to be checked in on or reminded?",
+      "max_tokens": 1024,
+      "trigger": {
+        "mode": "delta",
+        "fact_types": ["observation"],
+        "exclude_mental_models": true,
+        "refresh_after_consolidation": true
+      }
+    },
+    {
+      "name": "Active Tasks & Commitments",
+      "source_query": "What tasks, commitments, or follow-ups is the user currently tracking? What deadlines or promises have been made?",
+      "max_tokens": 1024,
+      "trigger": {
+        "mode": "delta",
+        "fact_types": ["observation"],
+        "exclude_mental_models": true,
+        "refresh_after_consolidation": true
+      }
+    }
+  ]
+}

@@ -8,6 +8,10 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/fraymus-env.sh
+source "${SCRIPT_DIR}/lib/fraymus-env.sh"
+
 HINDSIGHT_API_URL="${HINDSIGHT_API_URL:-http://localhost:8888}"
 BANK_ID="${BANK_ID:-fraymus}"
 # Unique token so re-runs don't depend on prior state alone.
@@ -147,7 +151,7 @@ fi
 
 echo
 echo "PASS — retain→recall works on bank '${BANK_ID}'."
+echo "Wire clients: ./docker/docker-compose/ollama/install-clients.sh"
 echo "Cross-client check (manual): retain via OpenClaw, recall via Claude Code/Hermes (same bankId)."
-echo "When ready for observations:"
-echo "  HINDSIGHT_API_ENABLE_OBSERVATIONS=true docker compose -f docker/docker-compose/ollama/docker-compose.yaml up -d"
-echo "  ENABLE_OBSERVATIONS=true ./docker/docker-compose/ollama/bootstrap-fraymus-bank.sh"
+echo "When ready for observations + Knowledge Pages:"
+echo "  ./docker/docker-compose/ollama/enable-consolidation.sh --update-clients"

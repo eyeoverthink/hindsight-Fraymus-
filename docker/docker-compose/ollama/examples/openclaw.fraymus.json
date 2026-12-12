@@ -13,6 +13,8 @@
           "autoRecall": true,
           "autoRetain": true,
           "memoryMode": "hybrid",
+          "enableObservations": false,
+          "enableAutoConsolidation": false,
           "retainTags": ["source_system:openclaw"],
           "recallTypes": ["world", "experience"],
           "preferObservations": false
