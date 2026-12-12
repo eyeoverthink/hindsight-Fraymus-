@@ -147,7 +147,7 @@ fi
 
 echo
 echo "PASS — retain→recall works on bank '${BANK_ID}'."
+echo "Wire clients: ./docker/docker-compose/ollama/install-clients.sh"
 echo "Cross-client check (manual): retain via OpenClaw, recall via Claude Code/Hermes (same bankId)."
-echo "When ready for observations:"
-echo "  HINDSIGHT_API_ENABLE_OBSERVATIONS=true docker compose -f docker/docker-compose/ollama/docker-compose.yaml up -d"
-echo "  ENABLE_OBSERVATIONS=true ./docker/docker-compose/ollama/bootstrap-fraymus-bank.sh"
+echo "When ready for observations + Knowledge Pages:"
+echo "  ./docker/docker-compose/ollama/enable-consolidation.sh --update-clients"

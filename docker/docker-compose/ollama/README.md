@@ -1,21 +1,24 @@
-# Fraymus stack: Hindsight + Ollama (shared memory daemon)
+# Fraymus: personal OS memory (Hindsight + Ollama + clients)
 
-Self-hosted **shared hippocampus** for OpenClaw, coding agents, and Hermes:
+End-to-end recipe for one **shared hippocampus**:
 
-- Hindsight Docker image (API `:8888`, control plane `:9999`, embedded pg0)
-- Ollama for retain / reflect (local, no cloud LLM keys)
-- One bank: **`fraymus`**, seeded from the Personal Assistant template
-- **Observations OFF day one** (`HINDSIGHT_API_ENABLE_OBSERVATIONS=false`)
+1. Hindsight Docker daemon (API `:8888`, control plane `:9999`, embedded pg0)
+2. Ollama for retain / reflect / consolidation (no cloud LLM keys)
+3. Bank **`fraymus`** from the Personal Assistant template
+4. OpenClaw + coding-agents + Hermes all pointed at the **same** URL + bank
 
-This is config + compose glue only — no new plugins. Official clients:
+**Day one:** observations **OFF** (`HINDSIGHT_API_ENABLE_OBSERVATIONS=false`).  
+**Day N:** `./enable-consolidation.sh` turns on observations, auto-consolidation, and Knowledge Pages.
 
-| Client | Mode | Package / docs |
+No new plugins — this folder is compose + scripts + config overlays on top of:
+
+| Client | Mode | Package |
 |---|---|---|
-| OpenClaw | External API + static `bankId` | `hindsight-integrations/openclaw` → `@vectorize-io/hindsight-openclaw` |
-| Claude Code / Codex / … | `self-hosted` | `hindsight-integrations/coding-agents` |
+| OpenClaw | External API + static `bankId` | `@vectorize-io/hindsight-openclaw` |
+| Claude Code / Codex / … | `self-hosted` | `@vectorize-io/hindsight-coding-agents` |
 | Hermes | `local_external` | `hindsight-integrations/hermes` |
 
-Do **not** use OpenClaw embedded mode or coding-agents `daemon` mode if you want one shared brain — each embeds its own profile DB.
+Do **not** use OpenClaw embedded mode, coding-agents `daemon` mode, or Hermes `local_embedded` — each embeds its own profile DB and splits the brain.
 
 ## Architecture
 
@@ -25,34 +28,120 @@ OpenClaw / Claude Code / Codex / Hermes
         ▼
 ┌───────────────────┐     ┌─────────────────┐
 │ Hindsight :8888   │────▶│ Ollama :11434   │
-│ bank: fraymus     │     │ gpt-oss:20b     │
-│ pg0 volume        │     │ (tool-calling)  │
+│ CP        :9999   │     │ gpt-oss:20b     │
+│ bank: fraymus     │     │ (tool-calling)  │
+│ pg0 volume        │     │                 │
 └───────────────────┘     └─────────────────┘
 ```
 
-## Quick start (Ollama sidecar)
+## Zero → shared memory (copy-paste)
+
+From the **repo root** (or `cd docker/docker-compose/ollama` and drop the path prefix / use `make`).
+
+### 1. Start the daemon
+
+**Sidecar Ollama (Linux / CUDA-ready hosts):**
 
 ```bash
-# From the repo root
 docker compose -f docker/docker-compose/ollama/docker-compose.yaml up -d
+# or: make -C docker/docker-compose/ollama up
 
-# First boot: pull the tool-calling model into the sidecar (~several GB)
-./docker/docker-compose/ollama/pull-model.sh
-
-# Create bank fraymus + Personal Assistant template (observations forced off)
+./docker/docker-compose/ollama/pull-model.sh          # default: gpt-oss:20b
 ./docker/docker-compose/ollama/bootstrap-fraymus-bank.sh
+./docker/docker-compose/ollama/verify-fraymus.sh      # must PASS before clients matter
+```
 
-# Retain → recall smoke (world + experience; observations still off)
+**Host Ollama (Apple Silicon / existing `ollama serve`):**
+
+```bash
+OLLAMA_HOST=0.0.0.0 ollama serve   # must accept non-loopback (container → host.docker.internal)
+ollama pull gpt-oss:20b
+docker compose -f docker/docker-compose/ollama/docker-compose.host-ollama.yaml up -d
+./docker/docker-compose/ollama/bootstrap-fraymus-bank.sh
 ./docker/docker-compose/ollama/verify-fraymus.sh
 ```
 
-- API: http://127.0.0.1:8888 (loopback-bound by default; set `HINDSIGHT_BIND_ADDRESS=0.0.0.0` only if you intentionally expose on the LAN — there is no auth on this recipe)
-- Control plane: http://127.0.0.1:9999  
-- MCP (single-bank): http://127.0.0.1:8888/mcp/fraymus/
+Both compose files share project name `hindsight-ollama`, so the `pg_data` volume is reused when switching recipes.
 
-Day-one note: the Personal Assistant template still seeds mental models / page-like refresh hooks, but with observations off those models only refresh when consolidation runs. Until you enable observations, treat them as inert seeds — use retain/recall (world + experience), not pages/mental-model freshness, as the day-one memory path.
+| Surface | URL |
+|---|---|
+| API | http://127.0.0.1:8888 |
+| Control plane | http://127.0.0.1:9999 |
+| MCP (single-bank) | http://127.0.0.1:8888/mcp/fraymus/ |
 
-### Model choice
+Ports bind to **loopback** by default. Set `HINDSIGHT_BIND_ADDRESS=0.0.0.0` only if you intentionally expose on the LAN — this recipe has **no auth**.
+
+### 2. Wire every client (same brain)
+
+```bash
+./docker/docker-compose/ollama/install-clients.sh
+# or individually:
+#   ./docker/docker-compose/ollama/install-openclaw.sh
+#   ./docker/docker-compose/ollama/install-coding-agents.sh          # default: claude-code + codex
+#   ./docker/docker-compose/ollama/install-coding-agents.sh claude-code
+#   ./docker/docker-compose/ollama/install-hermes.sh
+```
+
+What the installers do:
+
+| Script | Action |
+|---|---|
+| `install-openclaw.sh` | `openclaw plugins install npm:@vectorize-io/hindsight-openclaw --force` → External API setup → merge [`examples/openclaw.fraymus.json`](./examples/openclaw.fraymus.json) (`dynamicBankId: false`, `bankId: fraymus`, world/experience recall) |
+| `install-coding-agents.sh` | `npx @vectorize-io/hindsight-coding-agents install … --server self-hosted` → merge into `~/.hindsight/coding-agent.json` (`bankId: fraymus`, `manageBankConfig: false`) |
+| `install-hermes.sh` | `hermes plugins install hindsight` (if CLI present) → write `~/.hermes/hindsight/config.json` (`mode: local_external`, `bank_id: fraymus`) |
+
+Day-one recall must include **`world` and `experience`**. OpenClaw / Hermes / coding-agents default to observation-only recall, which is empty while observations are off — the overlays fix that.
+
+Restart the OpenClaw gateway after install so the memory slot reloads.
+
+### 3. Cross-agent verification checklist
+
+1. `./verify-fraymus.sh` — API retain→recall on `fraymus` (automated).
+2. OpenClaw: tell it a unique fact; confirm it under bank `fraymus` in the control plane (http://127.0.0.1:9999).
+3. Claude Code / Hermes: ask for that fact without re-telling.
+4. Reverse: retain in Claude Code → recall in OpenClaw.
+5. Confirm writes land in the Docker `pg_data` volume — **not** `~/.hindsight/profiles/openclaw` or `coding-agent`.
+6. Observations still **off** until step 4 below.
+
+### 4. Enable consolidation + Knowledge Pages (after retain is proven)
+
+When retain latency on your GPU is acceptable:
+
+```bash
+./docker/docker-compose/ollama/enable-consolidation.sh --update-clients
+# host Ollama recipe:
+#   ./docker/docker-compose/ollama/enable-consolidation.sh --host-ollama --update-clients
+# also kick an immediate consolidate + wait for Operations in the CP:
+#   ./docker/docker-compose/ollama/enable-consolidation.sh --update-clients --consolidate
+```
+
+This script:
+
+1. Recreates compose with `HINDSIGHT_API_ENABLE_OBSERVATIONS=true`
+2. `PATCH`es bank config: `enable_observations` + `enable_auto_consolidation`
+3. Re-imports the Personal Assistant template with observations on
+4. Seeds Knowledge Pages from [`examples/knowledge-pages.fraymus.json`](./examples/knowledge-pages.fraymus.json) (User Profile / Routines / Active Tasks)
+5. Optionally merges `examples/*.consolidation.json` into client configs (`install-clients.sh --consolidation`)
+
+Control plane notes (http://127.0.0.1:9999 → bank **fraymus**):
+
+- **Bank Config** — confirm `enable_observations` / `enable_auto_consolidation`
+- **Pages** — Knowledge Pages + mental models; they refresh after consolidation (`refresh_after_consolidation`)
+- **Operations** — consolidation and page-refresh jobs (local Ollama can take minutes)
+- **Memories / Observations** — raw facts vs consolidated observations
+
+Expect slower retains (`LLM_MAX_CONCURRENT=1` + observation pass). Keep a **tool-calling** model (`gpt-oss:20b` default); reflect / mental-model refresh / pages degrade without tools.
+
+## Makefile targets
+
+```bash
+make -C docker/docker-compose/ollama help
+make -C docker/docker-compose/ollama up pull-model bootstrap verify
+make -C docker/docker-compose/ollama install-clients
+make -C docker/docker-compose/ollama enable-consolidation
+```
+
+## Model / GPU
 
 Default: **`gpt-oss:20b`** (repo blog-cited tool-calling model for reflect). Override:
 
@@ -61,103 +150,53 @@ HINDSIGHT_OLLAMA_MODEL=gpt-oss:20b docker compose -f docker/docker-compose/ollam
 HINDSIGHT_OLLAMA_MODEL=gpt-oss:20b ./docker/docker-compose/ollama/pull-model.sh
 ```
 
-Reflect, mental-model refresh, and pages need **tool calling**. A non-tool model may retain/recall but fail reflect. Optional later: split retain vs reflect models via hierarchical LLM config (`HINDSIGHT_API_REFLECT_LLM_*`) once one model is proven — not required day one.
+Default compose runs Ollama on CPU. For real retain throughput, uncomment the NVIDIA `deploy.resources` block in `docker-compose.yaml` (needs [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)). `gpt-oss:20b` wants on the order of **~16 GB** VRAM/RAM.
 
-### GPU
+Optional later: split retain vs reflect via hierarchical LLM config (`HINDSIGHT_API_REFLECT_LLM_*`) once one model is proven.
 
-The default compose runs Ollama on CPU. For real retain throughput, uncomment the NVIDIA `deploy.resources` block in `docker-compose.yaml` (needs [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)). `gpt-oss:20b` wants on the order of **~16 GB** VRAM/RAM.
+## Env template
 
-### Host Ollama (Apple Silicon / existing daemon)
+See [`.env.example`](./.env.example). Copy to `.env` in this directory or export before `docker compose up` / the install scripts.
 
-Ollama’s default listen address is loopback-only. The Hindsight container reaches the host via `host.docker.internal`, so the host daemon must accept non-loopback connections:
+## Failure modes
 
-```bash
-OLLAMA_HOST=0.0.0.0 ollama serve   # if not already listening on 0.0.0.0
-ollama pull gpt-oss:20b
-docker compose -f docker/docker-compose/ollama/docker-compose.host-ollama.yaml up -d
-./docker/docker-compose/ollama/bootstrap-fraymus-bank.sh
-./docker/docker-compose/ollama/verify-fraymus.sh
-```
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| Recall empty across clients | Observation-only recall while observations off | Use day-one overlays / `install-*.sh` (world+experience) |
+| Agents do not share memory | Dynamic banks / wrong bank id | Force static `bankId` / `bank_id` `fraymus` |
+| Memories in wrong place | Embedded/daemon mode | Reinstall External API / self-hosted / local_external; delete stray `~/.hindsight/profiles/*` if needed |
+| Reflect / pages fail | Model lacks tool calling | Switch to `gpt-oss:20b` (or another tool-capable Ollama model) |
+| Retain stalls for minutes | Observations on + small GPU | Keep `LLM_MAX_CONCURRENT=1`; defer consolidation until day N |
+| OpenClaw plugin wrong package | ClawHub third-party `hindsight` | Always `npm:@vectorize-io/hindsight-openclaw --force` |
+| Hermes features missing | Catalog pin lag | See `hindsight-integrations/hermes/README.md`; pin SHA upstream if needed |
+| Cron “forgets” | OpenClaw skips operational sessions | Configure `skipOperationalSessions` / patterns intentionally (plugin README) |
 
-Both compose files use project name `hindsight-ollama`, so the `pg_data` volume is shared when switching between sidecar and host-Ollama recipes on the same machine.
+## File map
 
-## Wire clients (same URL + bank)
-
-Example snippets live in [`examples/`](./examples/). Day-one recall must include **`world` and `experience`** — OpenClaw’s default `recallTypes: ["observation"]` would look empty while observations are off.
-
-### OpenClaw (External API)
-
-```bash
-openclaw plugins install npm:@vectorize-io/hindsight-openclaw --force
-
-npx --package @vectorize-io/hindsight-openclaw hindsight-openclaw-setup \
-  --mode api --api-url http://localhost:8888 --no-token
-
-openclaw config set plugins.slots.memory hindsight-openclaw
-openclaw config set plugins.entries.hindsight-openclaw.config.dynamicBankId false
-openclaw config set plugins.entries.hindsight-openclaw.config.bankId fraymus
-openclaw config set plugins.entries.hindsight-openclaw.config.recallTypes '["world","experience"]'
-```
-
-Or merge [`examples/openclaw.fraymus.json`](./examples/openclaw.fraymus.json) into `~/.openclaw/openclaw.json`.
-
-Full reference: [OpenClaw integration docs](https://hindsight.ai/oss/sdks/integrations/openclaw) and the [OpenClaw ↔ Claude Code shared-memory guide](https://hindsight.ai/oss/guides/2026/04/20/guide-openclaw-and-claude-code-shared-memory).
-
-### Coding agents (Claude Code, Codex, …)
-
-```bash
-npx @vectorize-io/hindsight-coding-agents install claude-code \
-  --server self-hosted --api-url http://localhost:8888
-```
-
-Merge [`examples/coding-agents.fraymus.json`](./examples/coding-agents.fraymus.json) into the coding-agents config (sets `bankId: fraymus`, `manageBankConfig: false` so coding agents do not reshape the shared PA bank, `autoInject: "recall"`, and `recallOptions.types` to `world`/`experience` while observations are off). Do **not** use `--server daemon`.
-
-### Hermes
-
-```bash
-hermes plugins install hindsight
-hermes memory setup   # choose local_external → http://localhost:8888, bank_id fraymus
-```
-
-See [`examples/hermes.fraymus.json`](./examples/hermes.fraymus.json).
-
-## Verification checklist
-
-1. `./verify-fraymus.sh` — API retain→recall on `fraymus` (automated).
-2. OpenClaw: tell it a unique fact; confirm it appears under bank `fraymus` in the control plane.
-3. Claude Code / Hermes: ask for that fact (same bank) without re-telling.
-4. Reverse: retain in Claude Code → recall in OpenClaw.
-5. Confirm writes land in the Docker `pg_data` volume — not `~/.hindsight/profiles/openclaw` or `coding-agent`.
-6. Observations still **off** until you deliberately enable them (below).
-
-## Enabling observations later
-
-When retain latency on your GPU is acceptable:
-
-1. Recreate with observations enabled (compose reads the env var; day-one default is `false`):
-
-   ```bash
-   HINDSIGHT_API_ENABLE_OBSERVATIONS=true docker compose \
-     -f docker/docker-compose/ollama/docker-compose.yaml up -d
-   ```
-
-2. Re-apply the bank template with observations on:
-
-   ```bash
-   ENABLE_OBSERVATIONS=true ./docker/docker-compose/ollama/bootstrap-fraymus-bank.sh
-   ```
-
-3. Update client recall to prefer consolidated memory, e.g. OpenClaw:
-
-   ```json
-   "recallTypes": ["observation", "world", "experience"],
-   "preferObservations": true
-   ```
-
-After observations are on, mental models / pages seeded by the Personal Assistant template can refresh after consolidation as designed.
+| Path | Role |
+|---|---|
+| `docker-compose.yaml` | Sidecar Ollama + Hindsight |
+| `docker-compose.host-ollama.yaml` | Host Ollama + Hindsight |
+| `pull-model.sh` | Pull model into sidecar or `--host` |
+| `bootstrap-fraymus-bank.sh` | Import PA template → bank `fraymus` |
+| `verify-fraymus.sh` | Retain→recall smoke |
+| `install-clients.sh` | Orchestrate all three clients |
+| `install-openclaw.sh` / `install-coding-agents.sh` / `install-hermes.sh` | Per-client wiring |
+| `enable-consolidation.sh` | Observations + auto-consolidation + pages |
+| `seed-knowledge-pages.sh` | Create Knowledge Pages (idempotent by name) |
+| `examples/*.fraymus.json` | Day-one client overlays |
+| `examples/*.consolidation.json` | Post-consolidation client overlays |
+| `examples/knowledge-pages.fraymus.json` | Page seed definitions |
+| `Makefile` | `up` / `bootstrap` / `verify` / `install-clients` / `enable-consolidation` |
+| `lib/merge_json.py` | Deep-merge helper for config installs |
 
 ## Related
 
 - Ollama tutorial: `hindsight-docs/blog/2026-03-10-run-hindsight-with-ollama.md`
+- Shared OpenClaw ↔ Claude Code guide: `hindsight-docs/guides/2026-04-20-guide-openclaw-and-claude-code-shared-memory.md`
 - Personal Assistant template: `hindsight-docs/src/data/templates/personal-assistant.json`
+- OpenClaw plugin: `hindsight-integrations/openclaw/`
+- Coding agents: `hindsight-integrations/coding-agents/README.md`
+- Hermes: `hindsight-integrations/hermes/README.md`
+- MCP: `hindsight-docs/docs/developer/mcp-server.md`
 - llama.cpp sidecar (not Ollama): [`../local-llm/`](../local-llm/)

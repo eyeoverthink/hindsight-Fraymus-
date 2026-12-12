@@ -46,7 +46,9 @@ TMP_TEMPLATE="${TMP_DIR}/template.json"
 IMPORT_RESPONSE="${TMP_DIR}/import-response.json"
 
 # Keep the hub Personal Assistant manifest as source of truth; only override
-# enable_observations for the Fraymus day-one / day-N rollout.
+# observation / auto-consolidation flags for the Fraymus day-one / day-N rollout.
+# When observations are off, force auto-consolidation off too so the bank cannot
+# queue consolidations that the day-one server also has disabled.
 python3 - "${TEMPLATE_PATH}" "${TMP_TEMPLATE}" "${ENABLE_OBSERVATIONS}" <<'PY'
 import json
 import sys
@@ -57,8 +59,9 @@ enable = flag in ("1", "true", "yes", "on")
 manifest = json.loads(src.read_text())
 bank = manifest.setdefault("bank", {})
 bank["enable_observations"] = enable
+bank["enable_auto_consolidation"] = enable
 dest.write_text(json.dumps(manifest, indent=2) + "\n")
-print(f"Patched enable_observations={enable}")
+print(f"Patched enable_observations={enable} enable_auto_consolidation={enable}")
 PY
 
 echo "Importing Personal Assistant template into bank '${BANK_ID}'..."
@@ -97,7 +100,9 @@ echo "Bank '${BANK_ID}' ready."
 echo "  API:  ${HINDSIGHT_API_URL}"
 echo "  CP:   ${HINDSIGHT_API_URL/8888/9999}  (default control plane)"
 echo "  MCP:  ${HINDSIGHT_API_URL}/mcp/${BANK_ID}/"
-echo "  Observations: ${ENABLE_OBSERVATIONS} (server env HINDSIGHT_API_ENABLE_OBSERVATIONS should match day-one false)"
+echo "  Observations: ${ENABLE_OBSERVATIONS} (server env HINDSIGHT_API_ENABLE_OBSERVATIONS should match)"
+echo "  Auto-consolidation (bank): ${ENABLE_OBSERVATIONS} (tied to observations in this script)"
 echo
-echo "Next: wire OpenClaw / coding-agents / Hermes — see README.md"
-echo "Smoke: ./docker/docker-compose/ollama/verify-fraymus.sh"
+echo "Next: ./docker/docker-compose/ollama/verify-fraymus.sh"
+echo "Then:  ./docker/docker-compose/ollama/install-clients.sh"
+echo "Later: ./docker/docker-compose/ollama/enable-consolidation.sh --update-clients"
