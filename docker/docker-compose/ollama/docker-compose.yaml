@@ -57,7 +57,7 @@ services:
     environment:
       # Native Ollama provider (see .env.example and docs/developer/models.mdx).
       HINDSIGHT_API_LLM_PROVIDER: ollama
-      # Compose DNS name — not localhost. For host Ollama, use the host-ollama overlay.
+      # Compose DNS name — not localhost. For host Ollama, use docker-compose.host-ollama.yaml.
       HINDSIGHT_API_LLM_BASE_URL: http://ollama:11434/v1
       # Tool-calling model recommended for reflect / mental-model refresh / pages.
       # Blog-cited default: gpt-oss:20b. Override with HINDSIGHT_OLLAMA_MODEL.
