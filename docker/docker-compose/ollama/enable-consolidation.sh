@@ -5,12 +5,13 @@
 # Observations are heavy on local Ollama — keep HINDSIGHT_API_LLM_MAX_CONCURRENT=1.
 #
 # Steps:
-#   1. Recreate Hindsight with HINDSIGHT_API_ENABLE_OBSERVATIONS=true
-#   2. PATCH bank config (enable_observations + enable_auto_consolidation)
-#   3. Re-import Personal Assistant template with observations on (missions/MMs)
-#   4. Optionally merge consolidation client overlays
-#   5. Seed Knowledge Pages
-#   6. Optionally POST /consolidate (kick an immediate run)
+#   1. Persist observations=true in this directory's `.env` (so later `make up` keeps it)
+#   2. Recreate Hindsight with HINDSIGHT_API_ENABLE_OBSERVATIONS=true
+#   3. PATCH bank config (enable_observations + enable_auto_consolidation)
+#   4. Re-import Personal Assistant template with observations on (missions/MMs)
+#   5. Optionally merge consolidation client overlays
+#   6. Seed Knowledge Pages
+#   7. Optionally POST /consolidate (kick an immediate run)
 #
 # Usage:
 #   ./docker/docker-compose/ollama/enable-consolidation.sh
@@ -21,6 +22,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/fraymus-env.sh
+source "${SCRIPT_DIR}/lib/fraymus-env.sh"
+
 HINDSIGHT_API_URL="${HINDSIGHT_API_URL:-http://localhost:8888}"
 BANK_ID="${BANK_ID:-fraymus}"
 COMPOSE_FILE="${COMPOSE_FILE:-${SCRIPT_DIR}/docker-compose.yaml}"
@@ -29,9 +33,10 @@ UPDATE_CLIENTS=0
 TRIGGER_CONSOLIDATE=0
 SEED_PAGES=1
 WAIT_SECONDS="${WAIT_SECONDS:-180}"
+EXIT_STATUS=0
 
 usage() {
-  sed -n '2,24p' "$0"
+  sed -n '2,26p' "$0"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -66,6 +71,42 @@ echo "Bank:    ${BANK_ID}"
 echo "Compose: ${COMPOSE_FILE}"
 echo
 
+# Persist so a later `make up` / `docker compose up` keeps observations on.
+# Compose automatically loads `.env` next to the compose file.
+python3 - "${SCRIPT_DIR}/.env" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+desired = {
+    "HINDSIGHT_API_ENABLE_OBSERVATIONS": "true",
+    "HINDSIGHT_API_ENABLE_AUTO_CONSOLIDATION": "true",
+}
+existing: dict[str, str] = {}
+order: list[str] = []
+if path.exists():
+    for line in path.read_text().splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in line:
+            order.append(line)
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        existing[key] = value
+        order.append(line)
+for key, value in desired.items():
+    if key in existing:
+        order = [
+            f"{key}={value}" if (not ln.strip().startswith("#") and ln.split("=", 1)[0].strip() == key) else ln
+            for ln in order
+        ]
+    else:
+        order.append(f"{key}={value}")
+        existing[key] = value
+path.write_text("\n".join(order).rstrip() + "\n")
+print(f"Wrote {path} with observations + auto-consolidation enabled")
+PY
+
 if [[ "${RECREATE}" -eq 1 ]]; then
   if ! command -v docker >/dev/null 2>&1; then
     echo "docker not found — cannot recreate. Re-run with --no-recreate after setting" >&2
@@ -74,7 +115,6 @@ if [[ "${RECREATE}" -eq 1 ]]; then
   fi
   echo "Recreating stack with HINDSIGHT_API_ENABLE_OBSERVATIONS=true ..."
   export HINDSIGHT_API_ENABLE_OBSERVATIONS=true
-  # Keep auto-consolidation on at the server default unless the operator overrode it.
   export HINDSIGHT_API_ENABLE_AUTO_CONSOLIDATION="${HINDSIGHT_API_ENABLE_AUTO_CONSOLIDATION:-true}"
   docker compose -f "${COMPOSE_FILE}" up -d
 fi
@@ -90,16 +130,19 @@ until curl -fsS --max-time 5 "${HINDSIGHT_API_URL}/health" >/dev/null 2>&1; do
 done
 echo "OK  health"
 
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "${TMP_DIR}"' EXIT
+
 echo "PATCH bank config: enable_observations + enable_auto_consolidation"
 PATCH_CODE="$(
-  curl -sS -o /tmp/fraymus-bank-config.json -w '%{http_code}' \
+  curl -sS -o "${TMP_DIR}/bank-config.json" -w '%{http_code}' \
     -X PATCH "${HINDSIGHT_API_URL}/v1/default/banks/${BANK_ID}/config" \
     -H "Content-Type: application/json" \
     -d '{"updates":{"enable_observations":true,"enable_auto_consolidation":true}}'
 )"
 if [[ "${PATCH_CODE}" != "200" ]]; then
   echo "FAIL: bank config PATCH HTTP ${PATCH_CODE}" >&2
-  cat /tmp/fraymus-bank-config.json >&2 || true
+  cat "${TMP_DIR}/bank-config.json" >&2 || true
   echo "Hint: run bootstrap-fraymus-bank.sh first if the bank does not exist." >&2
   exit 1
 fi
@@ -116,20 +159,21 @@ fi
 if [[ "${TRIGGER_CONSOLIDATE}" -eq 1 ]]; then
   echo "Triggering consolidation (async — watch Operations in the control plane)..."
   CONS_CODE="$(
-    curl -sS -o /tmp/fraymus-consolidate.json -w '%{http_code}' \
+    curl -sS -o "${TMP_DIR}/consolidate.json" -w '%{http_code}' \
       -X POST "${HINDSIGHT_API_URL}/v1/default/banks/${BANK_ID}/consolidate" \
       -H "Content-Type: application/json" \
       -d '{}'
   )"
   if [[ "${CONS_CODE}" != "200" && "${CONS_CODE}" != "202" ]]; then
     echo "WARN: consolidate HTTP ${CONS_CODE}" >&2
-    cat /tmp/fraymus-consolidate.json >&2 || true
+    cat "${TMP_DIR}/consolidate.json" >&2 || true
   else
     echo "OK  consolidate accepted (HTTP ${CONS_CODE})"
-    python3 - <<'PY'
+    python3 - "${TMP_DIR}/consolidate.json" <<'PY'
 import json
+import sys
 from pathlib import Path
-p = Path("/tmp/fraymus-consolidate.json")
+p = Path(sys.argv[1])
 if p.exists() and p.read_text().strip():
     try:
         data = json.loads(p.read_text())
@@ -143,13 +187,15 @@ fi
 
 if [[ "${UPDATE_CLIENTS}" -eq 1 ]]; then
   echo "Updating client configs for observation-aware recall..."
-  "${SCRIPT_DIR}/install-clients.sh" --consolidation || {
+  if ! "${SCRIPT_DIR}/install-clients.sh" --consolidation; then
     echo "WARN: one or more client updates failed — merge examples/*.consolidation.json manually." >&2
-  }
+    EXIT_STATUS=1
+  fi
 fi
 
 echo
 echo "Consolidation path enabled for bank '${BANK_ID}'."
+echo "  Persisted: ${SCRIPT_DIR}/.env (HINDSIGHT_API_ENABLE_OBSERVATIONS=true)"
 echo "  Control plane: ${HINDSIGHT_API_URL/8888/9999}  → bank ${BANK_ID}"
 echo "    • Bank Config: enable_observations / enable_auto_consolidation"
 echo "    • Pages: Knowledge Pages + mental models (refresh after consolidation)"
@@ -158,3 +204,4 @@ echo
 echo "Expect slower retains (LLM_MAX_CONCURRENT=1 + observation pass)."
 echo "If clients were not updated: ./install-clients.sh --consolidation"
 echo "Manual consolidate: curl -X POST ${HINDSIGHT_API_URL}/v1/default/banks/${BANK_ID}/consolidate -H 'Content-Type: application/json' -d '{}'"
+exit "${EXIT_STATUS}"

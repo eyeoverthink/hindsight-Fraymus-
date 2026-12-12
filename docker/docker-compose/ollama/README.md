@@ -53,8 +53,14 @@ docker compose -f docker/docker-compose/ollama/docker-compose.yaml up -d
 
 **Host Ollama (Apple Silicon / existing `ollama serve`):**
 
+The Hindsight container reaches the host via `host.docker.internal`, so the host
+daemon must accept that path — not only `127.0.0.1`. Prefer binding Ollama to the
+Docker bridge / firewalling it rather than exposing inference to every LAN peer:
+
 ```bash
-OLLAMA_HOST=0.0.0.0 ollama serve   # must accept non-loopback (container → host.docker.internal)
+# Minimal: listen beyond loopback for Docker. Prefer a host firewall that allows
+# only the Docker bridge (or keep Ollama off the LAN entirely).
+OLLAMA_HOST=0.0.0.0 ollama serve
 ollama pull gpt-oss:20b
 docker compose -f docker/docker-compose/ollama/docker-compose.host-ollama.yaml up -d
 ./docker/docker-compose/ollama/bootstrap-fraymus-bank.sh
@@ -69,9 +75,17 @@ Both compose files share project name `hindsight-ollama`, so the `pg_data` volum
 | Control plane | http://127.0.0.1:9999 |
 | MCP (single-bank) | http://127.0.0.1:8888/mcp/fraymus/ |
 
-Ports bind to **loopback** by default. Set `HINDSIGHT_BIND_ADDRESS=0.0.0.0` only if you intentionally expose on the LAN — this recipe has **no auth**.
+Ports bind to **loopback** by default. This recipe has **no auth** — keep
+`HINDSIGHT_BIND_ADDRESS=127.0.0.1` for personal use. If you must expose beyond
+loopback, put an authenticated reverse proxy (or Hindsight API token / tenancy
+extension) in front; do **not** publish `:8888`/`:9999` raw on an untrusted LAN.
 
 ### 2. Wire every client (same brain)
+
+Fraymus is a **single-user** shared bank: every wired client reads/writes
+`fraymus`. Do not point a multi-user OpenClaw gateway (or multi-tenant Hermes
+chats) at this static bank without an explicit isolation policy — memories would
+mix across people.
 
 ```bash
 ./docker/docker-compose/ollama/install-clients.sh
@@ -81,6 +95,9 @@ Ports bind to **loopback** by default. Set `HINDSIGHT_BIND_ADDRESS=0.0.0.0` only
 #   ./docker/docker-compose/ollama/install-coding-agents.sh claude-code
 #   ./docker/docker-compose/ollama/install-hermes.sh
 ```
+
+Installers load `docker/docker-compose/ollama/.env` when present (same file
+compose uses). Override with exported env vars as needed.
 
 What the installers do:
 
@@ -117,11 +134,12 @@ When retain latency on your GPU is acceptable:
 
 This script:
 
-1. Recreates compose with `HINDSIGHT_API_ENABLE_OBSERVATIONS=true`
-2. `PATCH`es bank config: `enable_observations` + `enable_auto_consolidation`
-3. Re-imports the Personal Assistant template with observations on
-4. Seeds Knowledge Pages from [`examples/knowledge-pages.fraymus.json`](./examples/knowledge-pages.fraymus.json) (User Profile / Routines / Active Tasks)
-5. Optionally merges `examples/*.consolidation.json` into client configs (`install-clients.sh --consolidation`)
+1. Persists `HINDSIGHT_API_ENABLE_OBSERVATIONS=true` (and auto-consolidation) into this directory’s `.env` so later `make up` keeps the day-N setting
+2. Recreates compose with observations on
+3. `PATCH`es bank config: `enable_observations` + `enable_auto_consolidation`
+4. Re-imports the Personal Assistant template with observations on
+5. Seeds Knowledge Pages from [`examples/knowledge-pages.fraymus.json`](./examples/knowledge-pages.fraymus.json) (User Profile / Routines / Active Tasks)
+6. Optionally merges `examples/*.consolidation.json` into client configs (`install-clients.sh --consolidation`) — a failed client update returns nonzero
 
 Control plane notes (http://127.0.0.1:9999 → bank **fraymus**):
 
@@ -156,7 +174,7 @@ Optional later: split retain vs reflect via hierarchical LLM config (`HINDSIGHT_
 
 ## Env template
 
-See [`.env.example`](./.env.example). Copy to `.env` in this directory or export before `docker compose up` / the install scripts.
+See [`.env.example`](./.env.example). Copy to `.env` in this directory (compose and the Fraymus scripts both load it) or export overrides before `docker compose up` / the install scripts. `enable-consolidation.sh` writes the observations flags into `.env` for you.
 
 ## Failure modes
 

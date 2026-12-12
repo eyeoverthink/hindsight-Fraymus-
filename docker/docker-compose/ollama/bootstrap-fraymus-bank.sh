@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
-# Create bank `fraymus` and apply the Personal Assistant template with
-# observations forced OFF (Fraymus day-one). Idempotent: re-import is safe.
+# Create bank `fraymus` and apply the Personal Assistant template.
+#
+# Observations / auto-consolidation:
+#   - Explicit ENABLE_OBSERVATIONS=true|false always wins.
+#   - If unset and the bank already exists, preserve the bank's current flags
+#     (so a plain re-import after enable-consolidation does not reset day-N).
+#   - If unset and the bank does not exist yet, default to false (day one).
 #
 # Usage:
 #   ./docker/docker-compose/ollama/bootstrap-fraymus-bank.sh
@@ -10,12 +15,12 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/fraymus-env.sh
+source "${SCRIPT_DIR}/lib/fraymus-env.sh"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 
 HINDSIGHT_API_URL="${HINDSIGHT_API_URL:-http://localhost:8888}"
 BANK_ID="${BANK_ID:-fraymus}"
-# Day-one default is false; set ENABLE_OBSERVATIONS=true when retain is proven.
-ENABLE_OBSERVATIONS="${ENABLE_OBSERVATIONS:-false}"
 TEMPLATE_PATH="${TEMPLATE_PATH:-${REPO_ROOT}/hindsight-docs/src/data/templates/personal-assistant.json}"
 WAIT_SECONDS="${WAIT_SECONDS:-180}"
 
@@ -44,6 +49,37 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "${TMP_DIR}"' EXIT
 TMP_TEMPLATE="${TMP_DIR}/template.json"
 IMPORT_RESPONSE="${TMP_DIR}/import-response.json"
+
+# Resolve ENABLE_OBSERVATIONS: explicit env > existing bank config > day-one false.
+if [[ -v ENABLE_OBSERVATIONS ]]; then
+  echo "Using explicit ENABLE_OBSERVATIONS=${ENABLE_OBSERVATIONS}"
+else
+  BANK_CODE="$(curl -sS --max-time 10 -o "${TMP_DIR}/bank-config.json" -w '%{http_code}' \
+    "${HINDSIGHT_API_URL}/v1/default/banks/${BANK_ID}/config" || true)"
+  if [[ "${BANK_CODE}" == "200" ]]; then
+    ENABLE_OBSERVATIONS="$(
+      python3 - "${TMP_DIR}/bank-config.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+payload = json.loads(Path(sys.argv[1]).read_text())
+cfg = payload.get("config") or {}
+# Prefer overrides when present; else resolved config.
+overrides = payload.get("overrides") or {}
+if "enable_observations" in overrides:
+    val = overrides["enable_observations"]
+else:
+    val = cfg.get("enable_observations", False)
+print("true" if val else "false")
+PY
+    )"
+    echo "Preserving bank '${BANK_ID}' enable_observations=${ENABLE_OBSERVATIONS}"
+  else
+    ENABLE_OBSERVATIONS=false
+    echo "Bank '${BANK_ID}' not found yet — day-one default ENABLE_OBSERVATIONS=false"
+  fi
+fi
 
 # Keep the hub Personal Assistant manifest as source of truth; only override
 # observation / auto-consolidation flags for the Fraymus day-one / day-N rollout.

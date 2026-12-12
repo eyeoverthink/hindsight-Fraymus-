@@ -12,6 +12,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/fraymus-env.sh
+source "${SCRIPT_DIR}/lib/fraymus-env.sh"
+
 HINDSIGHT_API_URL="${HINDSIGHT_API_URL:-http://localhost:8888}"
 HERMES_HOME="${HERMES_HOME:-${HOME}/.hermes}"
 HERMES_CONFIG="${HERMES_CONFIG:-${HERMES_HOME}/hindsight/config.json}"
@@ -65,15 +68,23 @@ import json
 import sys
 from pathlib import Path
 
-path, api_url, bank_id = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+path, api_url, bank_id = Path(sys.argv[1]).expanduser(), sys.argv[2], sys.argv[3]
 data = json.loads(path.read_text()) if path.exists() else {}
 data["mode"] = "local_external"
 data["api_url"] = api_url
 data["bank_id"] = bank_id
 # Never leave Hermes on embedded/cloud by accident.
 data.pop("llm_provider", None)
+# Static shared bank: clear routing that wins over bank_id.
+removed = []
+for key in ("bank_id_template", "additional_banks", "recall_additional_banks", "mirror_to_own_bank", "chats"):
+    if key in data:
+        data.pop(key, None)
+        removed.append(key)
 path.write_text(json.dumps(data, indent=2) + "\n")
-print(f"Pinned local_external + bank_id={bank_id}")
+print(f"Pinned local_external → {api_url} bank_id={bank_id}")
+if removed:
+    print(f"Cleared routing keys that would split the shared bank: {', '.join(removed)}")
 PY
 
 echo

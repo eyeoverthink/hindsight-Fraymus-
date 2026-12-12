@@ -14,6 +14,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/fraymus-env.sh
+source "${SCRIPT_DIR}/lib/fraymus-env.sh"
 DO_OPENCLAW=1
 DO_CODING=1
 DO_HERMES=1

@@ -13,6 +13,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/fraymus-env.sh
+source "${SCRIPT_DIR}/lib/fraymus-env.sh"
 HINDSIGHT_API_URL="${HINDSIGHT_API_URL:-http://localhost:8888}"
 BANK_ID="${BANK_ID:-fraymus}"
 PAGES_FILE="${PAGES_FILE:-${SCRIPT_DIR}/examples/knowledge-pages.fraymus.json}"
@@ -64,20 +66,15 @@ if tree_code != 200 or not isinstance(tree, dict):
     print(f"FAIL: pages/tree HTTP {tree_code}: {tree}", file=sys.stderr)
     sys.exit(1)
 
+# Seeds create root pages (no parent). Only treat same-named *root* pages as
+# existing — a nested page must not suppress the intended root seed.
 existing: set[str] = set()
-
-
-def walk(nodes: list) -> None:
-    for node in nodes or []:
-        if not isinstance(node, dict):
-            continue
-        name = (node.get("name") or "").strip().lower()
-        if node.get("kind") == "page" and name:
-            existing.add(name)
-        walk(node.get("children") or [])
-
-
-walk(tree.get("roots") or [])
+for node in tree.get("roots") or []:
+    if not isinstance(node, dict):
+        continue
+    name = (node.get("name") or "").strip().lower()
+    if node.get("kind") == "page" and name:
+        existing.add(name)
 
 created = 0
 skipped = 0

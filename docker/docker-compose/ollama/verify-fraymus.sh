@@ -8,6 +8,10 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/fraymus-env.sh
+source "${SCRIPT_DIR}/lib/fraymus-env.sh"
+
 HINDSIGHT_API_URL="${HINDSIGHT_API_URL:-http://localhost:8888}"
 BANK_ID="${BANK_ID:-fraymus}"
 # Unique token so re-runs don't depend on prior state alone.

@@ -13,8 +13,15 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/fraymus-env.sh
+source "${SCRIPT_DIR}/lib/fraymus-env.sh"
+
 HINDSIGHT_API_URL="${HINDSIGHT_API_URL:-http://localhost:8888}"
-CODING_AGENT_CONFIG="${CODING_AGENT_CONFIG:-${HOME}/.hindsight/coding-agent.json}"
+BANK_ID="${BANK_ID:-fraymus}"
+# One path for install + overlay + runtime. Prefer explicit CODING_AGENT_CONFIG,
+# then HINDSIGHT_CONFIG (what the plugin reads), else the default file.
+CODING_AGENT_CONFIG="${CODING_AGENT_CONFIG:-${HINDSIGHT_CONFIG:-${HOME}/.hindsight/coding-agent.json}}"
+export HINDSIGHT_CONFIG="${CODING_AGENT_CONFIG}"
 MODE="day1"
 HARNESSES=()
 
@@ -58,41 +65,50 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
+mkdir -p "$(dirname "${CODING_AGENT_CONFIG}")"
+
 for harness in "${HARNESSES[@]}"; do
   echo "Installing hindsight-coding-agents for '${harness}' (self-hosted → ${HINDSIGHT_API_URL})..."
+  # HINDSIGHT_CONFIG is exported so install writes the same file we merge into.
   npx --yes @vectorize-io/hindsight-coding-agents install "${harness}" \
     --server self-hosted \
     --api-url "${HINDSIGHT_API_URL}"
 done
 
 echo "Merging Fraymus overlay (${MODE}) into ${CODING_AGENT_CONFIG}"
-# Installer may have written serverMode/apiUrl; overlay forces bankId=fraymus,
-# manageBankConfig=false (do not reshape the shared PA bank), and day-one recall types.
 python3 "${SCRIPT_DIR}/lib/merge_json.py" --in-place "${CODING_AGENT_CONFIG}" "${OVERLAY}"
 
-# Re-assert self-hosted URL in case an older daemon stanza lingered.
-python3 - "${CODING_AGENT_CONFIG}" "${HINDSIGHT_API_URL}" <<'PY'
+# Re-assert shared-bank pins and clear routing that would split memory.
+python3 - "${CODING_AGENT_CONFIG}" "${HINDSIGHT_API_URL}" "${BANK_ID}" <<'PY'
 import json
 import sys
 from pathlib import Path
 
-path = Path(sys.argv[1])
-api_url = sys.argv[2]
+path, api_url, bank_id = Path(sys.argv[1]).expanduser(), sys.argv[2], sys.argv[3]
 data = json.loads(path.read_text()) if path.exists() else {}
 data["serverMode"] = "self-hosted"
 data["apiUrl"] = api_url
-data["bankId"] = data.get("bankId") or "fraymus"
+data["bankId"] = bank_id
+data["dynamicBankId"] = False
 data["manageBankConfig"] = False
+# Remove per-repo / template routing that wins over a static bankId.
+removed = []
+for key in ("bankIdTemplate", "mapPathToBank", "banks"):
+    if key in data:
+        data.pop(key, None)
+        removed.append(key)
 path.write_text(json.dumps(data, indent=2) + "\n")
-print(f"Pinned self-hosted + bankId={data['bankId']} in {path}")
+print(f"Pinned self-hosted → {api_url} bankId={bank_id}")
+if removed:
+    print(f"Cleared routing keys that would split the shared bank: {', '.join(removed)}")
 PY
 
 echo
 echo "Coding agents → Fraymus ready."
-echo "  Config:   ${CODING_AGENT_CONFIG}"
+echo "  Config:   ${CODING_AGENT_CONFIG} (HINDSIGHT_CONFIG)"
 echo "  Harnesses:${HARNESSES[*]}"
 echo "  API:      ${HINDSIGHT_API_URL}"
-echo "  Bank:     fraymus (static; manageBankConfig=false)"
+echo "  Bank:     ${BANK_ID} (static; manageBankConfig=false)"
 echo "  Mode:     ${MODE}"
 echo
 echo "Do NOT use --server daemon for Fraymus — that embeds a separate DB."

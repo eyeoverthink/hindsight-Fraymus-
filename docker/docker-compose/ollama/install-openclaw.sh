@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Wire OpenClaw → shared Fraymus Hindsight (External API + static bank `fraymus`).
 #
+# Single-user personal OS: every OpenClaw session shares one bank. Do not point a
+# multi-user / multi-tenant OpenClaw gateway at this recipe without a deliberate
+# bank-isolation policy (dynamicBankId / agentBankMap) — memories would mix.
+#
 # Prerequisites: OpenClaw CLI on PATH (`openclaw`), Node/npm for the plugin.
 # Does NOT start Hindsight — run compose + bootstrap first.
 #
@@ -12,6 +16,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/fraymus-env.sh
+source "${SCRIPT_DIR}/lib/fraymus-env.sh"
+
 HINDSIGHT_API_URL="${HINDSIGHT_API_URL:-http://localhost:8888}"
 OPENCLAW_CONFIG="${OPENCLAW_CONFIG:-${HOME}/.openclaw/openclaw.json}"
 BANK_ID="${BANK_ID:-fraymus}"
@@ -19,7 +26,7 @@ MODE="day1"
 SKIP_PLUGIN_INSTALL=0
 
 usage() {
-  sed -n '2,14p' "$0"
+  sed -n '2,18p' "$0"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -65,11 +72,30 @@ npx --yes --package @vectorize-io/hindsight-openclaw hindsight-openclaw-setup \
 echo "Merging Fraymus shared-bank overlay (${MODE}) into ${OPENCLAW_CONFIG}"
 python3 "${SCRIPT_DIR}/lib/merge_json.py" --in-place "${OPENCLAW_CONFIG}" "${OVERLAY}"
 
-# Ensure slot + static bank even if overlay shape drifts.
-openclaw config set plugins.slots.memory hindsight-openclaw --config "${OPENCLAW_CONFIG}" 2>/dev/null \
-  || openclaw config set plugins.slots.memory hindsight-openclaw
-openclaw config set plugins.entries.hindsight-openclaw.config.dynamicBankId false 2>/dev/null || true
-openclaw config set plugins.entries.hindsight-openclaw.config.bankId "${BANK_ID}" 2>/dev/null || true
+# Pin URL/bank after merge (example JSON hardcodes localhost/fraymus) and clear
+# dynamic bank routing that would split the shared hippocampus.
+python3 - "${OPENCLAW_CONFIG}" "${HINDSIGHT_API_URL}" "${BANK_ID}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+path, api_url, bank_id = Path(sys.argv[1]).expanduser(), sys.argv[2], sys.argv[3]
+cfg = json.loads(path.read_text()) if path.exists() else {}
+plugins = cfg.setdefault("plugins", {})
+plugins.setdefault("slots", {})["memory"] = "hindsight-openclaw"
+entries = plugins.setdefault("entries", {})
+entry = entries.setdefault("hindsight-openclaw", {"enabled": True})
+entry["enabled"] = True
+plugin = entry.setdefault("config", {})
+plugin["hindsightApiUrl"] = api_url
+plugin["dynamicBankId"] = False
+plugin["bankId"] = bank_id
+# Drop routing that would override the static shared bank.
+for key in ("agentBankMap", "dynamicBankGranularity", "bankIdTemplate"):
+    plugin.pop(key, None)
+path.write_text(json.dumps(cfg, indent=2) + "\n")
+print(f"Pinned OpenClaw External API → {api_url} bankId={bank_id} (static)")
+PY
 
 echo
 echo "OpenClaw → Fraymus ready."
@@ -78,5 +104,7 @@ echo "  API:    ${HINDSIGHT_API_URL}"
 echo "  Bank:   ${BANK_ID} (static; dynamicBankId=false)"
 echo "  Mode:   ${MODE} (day1 = world+experience recall; consolidation = prefer observations)"
 echo
+echo "NOTE: Fraymus is a single-user shared bank. Multi-user OpenClaw gateways need"
+echo "      an explicit isolation policy — do not use this static bank overlay as-is."
 echo "Restart the OpenClaw gateway so the memory slot reloads."
 echo "Smoke: tell OpenClaw a unique fact, then confirm it under bank '${BANK_ID}' in the control plane."
