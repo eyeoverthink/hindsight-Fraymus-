@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Create bank `fraymus` and apply the Personal Assistant template with
+# observations forced OFF (Fraymus day-one). Idempotent: re-import is safe.
+#
+# Usage:
+#   ./docker/docker-compose/ollama/bootstrap-fraymus-bank.sh
+#   HINDSIGHT_API_URL=http://localhost:8888 BANK_ID=fraymus ./...
+#   ENABLE_OBSERVATIONS=true ./...   # later: flip observations on via template
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
+
+HINDSIGHT_API_URL="${HINDSIGHT_API_URL:-http://localhost:8888}"
+BANK_ID="${BANK_ID:-fraymus}"
+# Day-one default is false; set ENABLE_OBSERVATIONS=true when retain is proven.
+ENABLE_OBSERVATIONS="${ENABLE_OBSERVATIONS:-false}"
+TEMPLATE_PATH="${TEMPLATE_PATH:-${REPO_ROOT}/hindsight-docs/src/data/templates/personal-assistant.json}"
+WAIT_SECONDS="${WAIT_SECONDS:-180}"
+
+if [[ ! -f "${TEMPLATE_PATH}" ]]; then
+  echo "Template not found: ${TEMPLATE_PATH}" >&2
+  exit 1
+fi
+
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "python3 is required to patch the template JSON" >&2
+  exit 1
+fi
+
+echo "Waiting for Hindsight at ${HINDSIGHT_API_URL}/health (up to ${WAIT_SECONDS}s)..."
+deadline=$((SECONDS + WAIT_SECONDS))
+until curl -fsS --max-time 5 "${HINDSIGHT_API_URL}/health" >/dev/null 2>&1; do
+  if (( SECONDS >= deadline )); then
+    echo "Timed out waiting for ${HINDSIGHT_API_URL}/health" >&2
+    exit 1
+  fi
+  sleep 2
+done
+echo "API is healthy."
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "${TMP_DIR}"' EXIT
+TMP_TEMPLATE="${TMP_DIR}/template.json"
+IMPORT_RESPONSE="${TMP_DIR}/import-response.json"
+
+# Keep the hub Personal Assistant manifest as source of truth; only override
+# enable_observations for the Fraymus day-one / day-N rollout.
+python3 - "${TEMPLATE_PATH}" "${TMP_TEMPLATE}" "${ENABLE_OBSERVATIONS}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+src, dest, flag = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3].lower()
+enable = flag in ("1", "true", "yes", "on")
+manifest = json.loads(src.read_text())
+bank = manifest.setdefault("bank", {})
+bank["enable_observations"] = enable
+dest.write_text(json.dumps(manifest, indent=2) + "\n")
+print(f"Patched enable_observations={enable}")
+PY
+
+echo "Importing Personal Assistant template into bank '${BANK_ID}'..."
+HTTP_CODE="$(
+  curl -sS -o "${IMPORT_RESPONSE}" -w '%{http_code}' \
+    -X POST "${HINDSIGHT_API_URL}/v1/default/banks/${BANK_ID}/import" \
+    -H "Content-Type: application/json" \
+    --data-binary @"${TMP_TEMPLATE}"
+)"
+
+if [[ "${HTTP_CODE}" != "200" && "${HTTP_CODE}" != "201" ]]; then
+  echo "Import failed (HTTP ${HTTP_CODE}):" >&2
+  cat "${IMPORT_RESPONSE}" >&2 || true
+  exit 1
+fi
+
+python3 - "${IMPORT_RESPONSE}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+result = json.loads(Path(sys.argv[1]).read_text())
+print(f"config_applied: {result.get('config_applied')}")
+print(f"mental_models_created: {result.get('mental_models_created')}")
+print(f"mental_models_updated: {result.get('mental_models_updated')}")
+print(f"directives_created: {result.get('directives_created')}")
+print(f"directives_updated: {result.get('directives_updated')}")
+print(f"dry_run: {result.get('dry_run')}")
+ops = result.get("operation_ids") or []
+if ops:
+    print(f"operation_ids ({len(ops)}): mental-model refresh queued (needs LLM)")
+PY
+
+echo
+echo "Bank '${BANK_ID}' ready."
+echo "  API:  ${HINDSIGHT_API_URL}"
+echo "  CP:   ${HINDSIGHT_API_URL/8888/9999}  (default control plane)"
+echo "  MCP:  ${HINDSIGHT_API_URL}/mcp/${BANK_ID}/"
+echo "  Observations: ${ENABLE_OBSERVATIONS} (server env HINDSIGHT_API_ENABLE_OBSERVATIONS should match day-one false)"
+echo
+echo "Next: wire OpenClaw / coding-agents / Hermes — see README.md"
+echo "Smoke: ./docker/docker-compose/ollama/verify-fraymus.sh"

@@ -1,0 +1,40 @@
+# Same Compose project name as the sidecar recipe so `pg_data` is shared when
+# switching between host-Ollama and sidecar Ollama on one machine.
+name: hindsight-ollama
+# Standalone compose: Hindsight in Docker, Ollama on the host.
+# Prefer this on Apple Silicon (Metal) or when you already run `ollama serve`.
+#
+# Prerequisites:
+#   # Ollama must listen beyond loopback so the container can reach it:
+#   OLLAMA_HOST=0.0.0.0 ollama serve
+#   ollama pull ${HINDSIGHT_OLLAMA_MODEL:-gpt-oss:20b}
+#
+# Quick start:
+#   docker compose -f docker/docker-compose/ollama/docker-compose.host-ollama.yaml up -d
+#   ./docker/docker-compose/ollama/bootstrap-fraymus-bank.sh
+#   ./docker/docker-compose/ollama/verify-fraymus.sh
+#
+# Ports bind to loopback by default. For LAN: HINDSIGHT_BIND_ADDRESS=0.0.0.0
+
+services:
+  hindsight:
+    image: images.hindsight.ai/hindsight:${HINDSIGHT_VERSION:-latest}
+    stop_grace_period: 75s
+    container_name: hindsight-ollama-app
+    ports:
+      - "${HINDSIGHT_BIND_ADDRESS:-127.0.0.1}:${HINDSIGHT_API_HOST_PORT:-8888}:8888"
+      - "${HINDSIGHT_BIND_ADDRESS:-127.0.0.1}:${HINDSIGHT_CP_HOST_PORT:-9999}:9999"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      HINDSIGHT_API_LLM_PROVIDER: ollama
+      HINDSIGHT_API_LLM_BASE_URL: http://host.docker.internal:11434/v1
+      HINDSIGHT_API_LLM_MODEL: ${HINDSIGHT_OLLAMA_MODEL:-gpt-oss:20b}
+      HINDSIGHT_API_LLM_MAX_CONCURRENT: ${HINDSIGHT_API_LLM_MAX_CONCURRENT:-1}
+      # Day-one Fraymus default is false; export true when enabling observations later.
+      HINDSIGHT_API_ENABLE_OBSERVATIONS: ${HINDSIGHT_API_ENABLE_OBSERVATIONS:-false}
+    volumes:
+      - pg_data:/home/hindsight/.pg0
+
+volumes:
+  pg_data:
