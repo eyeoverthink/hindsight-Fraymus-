@@ -1,0 +1,77 @@
+name: hindsight-ollama
+# Fraymus-style stack: shared Hindsight memory daemon + Ollama sidecar.
+#
+# Hindsight owns the hippocampus (banks, entities, pages, MCP). Ollama is the
+# local LLM for retain / reflect / consolidation. Clients (OpenClaw External
+# API, coding-agents self-hosted, Hermes local_external) point at :8888 and
+# the shared bank `fraymus` — they must NOT spawn their own hindsight-embed
+# daemons or memory splits across profiles.
+#
+# Quick start:
+#   docker compose -f docker/docker-compose/ollama/docker-compose.yaml up -d
+#   ./docker/docker-compose/ollama/pull-model.sh
+#   ./docker/docker-compose/ollama/bootstrap-fraymus-bank.sh
+#   ./docker/docker-compose/ollama/verify-fraymus.sh
+#
+# Host Ollama (Apple Silicon / already-running daemon) instead of the sidecar:
+#   docker compose -f docker/docker-compose/ollama/docker-compose.host-ollama.yaml up -d
+#
+# Override the model (must support tool calling for reflect/pages):
+#   HINDSIGHT_OLLAMA_MODEL=gpt-oss:20b docker compose ... up -d
+
+services:
+  ollama:
+    image: ollama/ollama:${OLLAMA_VERSION:-latest}
+    container_name: hindsight-ollama
+    ports:
+      # Published so host clients and pull-model.sh can reach the same daemon.
+      - "${OLLAMA_HOST_PORT:-11434}:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    # NVIDIA GPU (optional). Uncomment after installing the NVIDIA Container Toolkit,
+    # and prefer a machine with enough VRAM for gpt-oss:20b (~16 GB):
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  hindsight:
+    image: images.hindsight.ai/hindsight:${HINDSIGHT_VERSION:-latest}
+    stop_grace_period: 75s # outlasts start-all.sh's 60s shutdown wait
+    container_name: hindsight-ollama-app
+    depends_on:
+      ollama:
+        condition: service_healthy
+    ports:
+      - "${HINDSIGHT_API_HOST_PORT:-8888}:8888"
+      - "${HINDSIGHT_CP_HOST_PORT:-9999}:9999"
+    environment:
+      # Native Ollama provider (see .env.example and docs/developer/models.mdx).
+      HINDSIGHT_API_LLM_PROVIDER: ollama
+      # Compose DNS name — not localhost. For host Ollama, use the host-ollama overlay.
+      HINDSIGHT_API_LLM_BASE_URL: http://ollama:11434/v1
+      # Tool-calling model recommended for reflect / mental-model refresh / pages.
+      # Blog-cited default: gpt-oss:20b. Override with HINDSIGHT_OLLAMA_MODEL.
+      HINDSIGHT_API_LLM_MODEL: ${HINDSIGHT_OLLAMA_MODEL:-gpt-oss:20b}
+      # Single-GPU / laptop safe: one in-flight LLM call at a time.
+      HINDSIGHT_API_LLM_MAX_CONCURRENT: ${HINDSIGHT_API_LLM_MAX_CONCURRENT:-1}
+      # Day-one Fraymus: observations OFF until retain latency is proven.
+      # Re-enable later (and re-bootstrap / PATCH bank) when ready.
+      HINDSIGHT_API_ENABLE_OBSERVATIONS: "false"
+      # Optional: force Ollama num_ctx (routes free-form calls through native /api/chat).
+      # HINDSIGHT_API_LLM_OLLAMA_NUM_CTX: "16384"
+    volumes:
+      - pg_data:/home/hindsight/.pg0
+
+volumes:
+  pg_data:
+  ollama_models:

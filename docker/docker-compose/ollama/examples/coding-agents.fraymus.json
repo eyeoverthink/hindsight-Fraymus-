@@ -1,0 +1,11 @@
+{
+  "serverMode": "self-hosted",
+  "apiUrl": "http://localhost:8888",
+  "bankId": "fraymus",
+  "retainTags": ["source_system:coding-agent", "harness:{harness}"],
+  "autoInject": "recall",
+  "recallOptions": {
+    "types": ["world", "experience"],
+    "budget": "low"
+  }
+}
