@@ -31,7 +31,7 @@ fi
 
 echo "Waiting for Hindsight at ${HINDSIGHT_API_URL}/health (up to ${WAIT_SECONDS}s)..."
 deadline=$((SECONDS + WAIT_SECONDS))
-until curl -fsS "${HINDSIGHT_API_URL}/health" >/dev/null 2>&1; do
+until curl -fsS --max-time 5 "${HINDSIGHT_API_URL}/health" >/dev/null 2>&1; do
   if (( SECONDS >= deadline )); then
     echo "Timed out waiting for ${HINDSIGHT_API_URL}/health" >&2
     exit 1

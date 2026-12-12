@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fraymus smoke: retain → recall on bank `fraymus`.
+# Fraymus smoke: retain → recall on bank `fraymus`, then delete the test document.
 # Observations are expected OFF day one, so recall uses world+experience.
 #
 # Usage:
@@ -14,7 +14,10 @@ BANK_ID="${BANK_ID:-fraymus}"
 TOKEN="Fraymus-$(date -u +%Y%m%d%H%M%S)-$$"
 DOC_ID="fraymus-verify-${TOKEN}"
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "${TMP_DIR}"' EXIT
+cleanup() {
+  rm -rf "${TMP_DIR}"
+}
+trap cleanup EXIT
 
 echo "=== Fraymus verify ==="
 echo "API:  ${HINDSIGHT_API_URL}"
@@ -23,13 +26,13 @@ echo "Token: ${TOKEN}"
 echo "Note: observations are OFF day one — recalling world+experience only."
 echo
 
-if ! curl -fsS "${HINDSIGHT_API_URL}/health" >/dev/null; then
+if ! curl -fsS --max-time 5 "${HINDSIGHT_API_URL}/health" >/dev/null; then
   echo "FAIL: API health check failed" >&2
   exit 1
 fi
 echo "OK  health"
 
-BANK_CODE="$(curl -sS -o "${TMP_DIR}/bank.json" -w '%{http_code}' \
+BANK_CODE="$(curl -sS --max-time 10 -o "${TMP_DIR}/bank.json" -w '%{http_code}' \
   "${HINDSIGHT_API_URL}/v1/default/banks/${BANK_ID}")"
 if [[ "${BANK_CODE}" != "200" ]]; then
   echo "FAIL: bank '${BANK_ID}' not found (HTTP ${BANK_CODE}). Run bootstrap-fraymus-bank.sh first." >&2
@@ -64,9 +67,10 @@ out.write_text(
 PY
 
 echo "Retaining (sync — waits on Ollama fact extraction; may take minutes on CPU)..."
+# Retain is POST /v1/default/banks/{bank_id}/memories (not .../memories/retain).
 RETAIN_CODE="$(
-  curl -sS -o "${TMP_DIR}/retain-response.json" -w '%{http_code}' \
-    -X POST "${HINDSIGHT_API_URL}/v1/default/banks/${BANK_ID}/memories/retain" \
+  curl -sS --max-time 1800 -o "${TMP_DIR}/retain-response.json" -w '%{http_code}' \
+    -X POST "${HINDSIGHT_API_URL}/v1/default/banks/${BANK_ID}/memories" \
     -H "Content-Type: application/json" \
     --data-binary @"${TMP_DIR}/retain.json"
 )"
@@ -96,7 +100,7 @@ PY
 
 echo "Recalling..."
 RECALL_CODE="$(
-  curl -sS -o "${TMP_DIR}/recall-response.json" -w '%{http_code}' \
+  curl -sS --max-time 120 -o "${TMP_DIR}/recall-response.json" -w '%{http_code}' \
     -X POST "${HINDSIGHT_API_URL}/v1/default/banks/${BANK_ID}/memories/recall" \
     -H "Content-Type: application/json" \
     --data-binary @"${TMP_DIR}/recall.json"
@@ -129,8 +133,21 @@ for r in results[:5]:
     print(f"  - [{kind}] {text[:160]}")
 PY
 
+# Drop the synthetic document so repeated smokes do not pollute the personal bank.
+DEL_CODE="$(
+  curl -sS --max-time 30 -o "${TMP_DIR}/delete-response.json" -w '%{http_code}' \
+    -X DELETE "${HINDSIGHT_API_URL}/v1/default/banks/${BANK_ID}/documents/${DOC_ID}"
+)"
+if [[ "${DEL_CODE}" != "200" && "${DEL_CODE}" != "204" ]]; then
+  echo "WARN: could not delete verify document '${DOC_ID}' (HTTP ${DEL_CODE})" >&2
+  cat "${TMP_DIR}/delete-response.json" >&2 || true
+else
+  echo "OK  deleted verify document ${DOC_ID}"
+fi
+
 echo
 echo "PASS — retain→recall works on bank '${BANK_ID}'."
 echo "Cross-client check (manual): retain via OpenClaw, recall via Claude Code/Hermes (same bankId)."
-echo "When ready for observations: set HINDSIGHT_API_ENABLE_OBSERVATIONS=true, recreate/restart,"
-echo "  then ENABLE_OBSERVATIONS=true ./bootstrap-fraymus-bank.sh"
+echo "When ready for observations:"
+echo "  HINDSIGHT_API_ENABLE_OBSERVATIONS=true docker compose -f docker/docker-compose/ollama/docker-compose.yaml up -d"
+echo "  ENABLE_OBSERVATIONS=true ./docker/docker-compose/ollama/bootstrap-fraymus-bank.sh"

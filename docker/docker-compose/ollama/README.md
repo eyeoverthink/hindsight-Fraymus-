@@ -46,9 +46,11 @@ docker compose -f docker/docker-compose/ollama/docker-compose.yaml up -d
 ./docker/docker-compose/ollama/verify-fraymus.sh
 ```
 
-- API: http://localhost:8888  
-- Control plane: http://localhost:9999  
-- MCP (single-bank): http://localhost:8888/mcp/fraymus/
+- API: http://127.0.0.1:8888 (loopback-bound by default; set `HINDSIGHT_BIND_ADDRESS=0.0.0.0` only if you intentionally expose on the LAN — there is no auth on this recipe)
+- Control plane: http://127.0.0.1:9999  
+- MCP (single-bank): http://127.0.0.1:8888/mcp/fraymus/
+
+Day-one note: the Personal Assistant template still seeds mental models / page-like refresh hooks, but with observations off those models only refresh when consolidation runs. Until you enable observations, treat them as inert seeds — use retain/recall (world + experience), not pages/mental-model freshness, as the day-one memory path.
 
 ### Model choice
 
@@ -67,12 +69,17 @@ The default compose runs Ollama on CPU. For real retain throughput, uncomment th
 
 ### Host Ollama (Apple Silicon / existing daemon)
 
+Ollama’s default listen address is loopback-only. The Hindsight container reaches the host via `host.docker.internal`, so the host daemon must accept non-loopback connections:
+
 ```bash
+OLLAMA_HOST=0.0.0.0 ollama serve   # if not already listening on 0.0.0.0
 ollama pull gpt-oss:20b
 docker compose -f docker/docker-compose/ollama/docker-compose.host-ollama.yaml up -d
 ./docker/docker-compose/ollama/bootstrap-fraymus-bank.sh
 ./docker/docker-compose/ollama/verify-fraymus.sh
 ```
+
+Both compose files use project name `hindsight-ollama`, so the `pg_data` volume is shared when switching between sidecar and host-Ollama recipes on the same machine.
 
 ## Wire clients (same URL + bank)
 
@@ -103,7 +110,7 @@ npx @vectorize-io/hindsight-coding-agents install claude-code \
   --server self-hosted --api-url http://localhost:8888
 ```
 
-Merge [`examples/coding-agents.fraymus.json`](./examples/coding-agents.fraymus.json) into the coding-agents config (sets `bankId: fraymus`, `autoInject: "recall"`, and `recallOptions.types` to `world`/`experience` while observations are off). Do **not** use `--server daemon`.
+Merge [`examples/coding-agents.fraymus.json`](./examples/coding-agents.fraymus.json) into the coding-agents config (sets `bankId: fraymus`, `manageBankConfig: false` so coding agents do not reshape the shared PA bank, `autoInject: "recall"`, and `recallOptions.types` to `world`/`experience` while observations are off). Do **not** use `--server daemon`.
 
 ### Hermes
 
@@ -127,7 +134,13 @@ See [`examples/hermes.fraymus.json`](./examples/hermes.fraymus.json).
 
 When retain latency on your GPU is acceptable:
 
-1. Set `HINDSIGHT_API_ENABLE_OBSERVATIONS=true` in compose (or export) and recreate the `hindsight` service.
+1. Recreate with observations enabled (compose reads the env var; day-one default is `false`):
+
+   ```bash
+   HINDSIGHT_API_ENABLE_OBSERVATIONS=true docker compose \
+     -f docker/docker-compose/ollama/docker-compose.yaml up -d
+   ```
+
 2. Re-apply the bank template with observations on:
 
    ```bash
@@ -140,6 +153,8 @@ When retain latency on your GPU is acceptable:
    "recallTypes": ["observation", "world", "experience"],
    "preferObservations": true
    ```
+
+After observations are on, mental models / pages seeded by the Personal Assistant template can refresh after consolidation as designed.
 
 ## Related
 

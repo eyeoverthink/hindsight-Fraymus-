@@ -18,14 +18,17 @@ name: hindsight-ollama
 #
 # Override the model (must support tool calling for reflect/pages):
 #   HINDSIGHT_OLLAMA_MODEL=gpt-oss:20b docker compose ... up -d
+#
+# Ports bind to loopback by default (same pattern as claude-code compose).
+# For LAN access: HINDSIGHT_BIND_ADDRESS=0.0.0.0
 
 services:
   ollama:
     image: ollama/ollama:${OLLAMA_VERSION:-latest}
     container_name: hindsight-ollama
     ports:
-      # Published so host clients and pull-model.sh can reach the same daemon.
-      - "${OLLAMA_HOST_PORT:-11434}:11434"
+      # Loopback by default — Ollama has no auth. Override bind for LAN only if intentional.
+      - "${HINDSIGHT_BIND_ADDRESS:-127.0.0.1}:${OLLAMA_HOST_PORT:-11434}:11434"
     volumes:
       - ollama_models:/root/.ollama
     healthcheck:
@@ -52,8 +55,8 @@ services:
       ollama:
         condition: service_healthy
     ports:
-      - "${HINDSIGHT_API_HOST_PORT:-8888}:8888"
-      - "${HINDSIGHT_CP_HOST_PORT:-9999}:9999"
+      - "${HINDSIGHT_BIND_ADDRESS:-127.0.0.1}:${HINDSIGHT_API_HOST_PORT:-8888}:8888"
+      - "${HINDSIGHT_BIND_ADDRESS:-127.0.0.1}:${HINDSIGHT_CP_HOST_PORT:-9999}:9999"
     environment:
       # Native Ollama provider (see .env.example and docs/developer/models.mdx).
       HINDSIGHT_API_LLM_PROVIDER: ollama
@@ -64,9 +67,8 @@ services:
       HINDSIGHT_API_LLM_MODEL: ${HINDSIGHT_OLLAMA_MODEL:-gpt-oss:20b}
       # Single-GPU / laptop safe: one in-flight LLM call at a time.
       HINDSIGHT_API_LLM_MAX_CONCURRENT: ${HINDSIGHT_API_LLM_MAX_CONCURRENT:-1}
-      # Day-one Fraymus: observations OFF until retain latency is proven.
-      # Re-enable later (and re-bootstrap / PATCH bank) when ready.
-      HINDSIGHT_API_ENABLE_OBSERVATIONS: "false"
+      # Day-one Fraymus default is false; export true when enabling observations later.
+      HINDSIGHT_API_ENABLE_OBSERVATIONS: ${HINDSIGHT_API_ENABLE_OBSERVATIONS:-false}
       # Optional: force Ollama num_ctx (routes free-form calls through native /api/chat).
       # HINDSIGHT_API_LLM_OLLAMA_NUM_CTX: "16384"
     volumes:
