@@ -2,7 +2,8 @@
 # Wire Hermes → shared Fraymus Hindsight (`local_external` + bank_id `fraymus`).
 #
 # Writes ~/.hermes/hindsight/config.json from the Fraymus example. If the Hermes
-# CLI is available, also runs `hermes plugins install hindsight`.
+# CLI is available, also runs `hermes plugins install hindsight --enable` and
+# activates the provider (`hermes config set memory.provider hindsight`).
 #
 # Usage:
 #   ./docker/docker-compose/ollama/install-hermes.sh
@@ -49,13 +50,14 @@ fi
 if [[ "${SKIP_PLUGIN_INSTALL}" -eq 0 ]]; then
   if command -v hermes >/dev/null 2>&1; then
     echo "Installing Hermes hindsight plugin..."
-    hermes plugins install hindsight || {
+    # --enable: skip the interactive confirmation (this script runs unattended).
+    hermes plugins install hindsight --enable || {
       echo "WARN: hermes plugins install failed — continue with config write." >&2
       echo "      Catalog pin lag is possible; see hindsight-integrations/hermes/README.md." >&2
     }
   else
     echo "hermes CLI not on PATH — writing config only."
-    echo "Install Hermes, then: hermes plugins install hindsight"
+    echo "Install Hermes, then: hermes plugins install hindsight --enable"
   fi
 fi
 
@@ -86,6 +88,24 @@ print(f"Pinned local_external → {api_url} bank_id={bank_id}")
 if removed:
     print(f"Cleared routing keys that would split the shared bank: {', '.join(removed)}")
 PY
+
+# A memory provider is activated by memory.provider in Hermes' config.yaml, not by
+# config.json or `plugins enable` — without this Hermes keeps its built-in memory.
+if command -v hermes >/dev/null 2>&1; then
+  hermes config set memory.provider hindsight || {
+    echo "ERROR: could not set memory.provider=hindsight — run: hermes config set memory.provider hindsight" >&2
+    exit 1
+  }
+  echo "Activated Hermes memory provider: hindsight"
+else
+  echo "Then activate the provider: hermes config set memory.provider hindsight"
+fi
+
+# HINDSIGHT_BANK_ID in Hermes' .env wins over config.json's bank_id.
+if [[ -f "${HERMES_HOME}/.env" ]] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?HINDSIGHT_BANK_ID=.+' "${HERMES_HOME}/.env"; then
+  echo "WARN: ${HERMES_HOME}/.env sets HINDSIGHT_BANK_ID, which overrides bank_id=${BANK_ID}." >&2
+  echo "      Remove it (or set it to ${BANK_ID}) so Hermes shares the Fraymus bank." >&2
+fi
 
 echo
 echo "Hermes → Fraymus ready."

@@ -105,7 +105,7 @@ What the installers do:
 |---|---|
 | `install-openclaw.sh` | `openclaw plugins install npm:@vectorize-io/hindsight-openclaw --force` → External API setup → merge [`examples/openclaw.fraymus.json`](./examples/openclaw.fraymus.json) (`dynamicBankId: false`, `bankId: fraymus`, world/experience recall) |
 | `install-coding-agents.sh` | `npx @vectorize-io/hindsight-coding-agents install … --server self-hosted` → merge into `~/.hindsight/coding-agent.json` (`bankId: fraymus`, `manageBankConfig: false`) |
-| `install-hermes.sh` | `hermes plugins install hindsight` (if CLI present) → write `~/.hermes/hindsight/config.json` (`mode: local_external`, `bank_id: fraymus`) |
+| `install-hermes.sh` | `hermes plugins install hindsight --enable` (if CLI present) → write `~/.hermes/hindsight/config.json` (`mode: local_external`, `bank_id: fraymus`) → `hermes config set memory.provider hindsight` (activates the provider; warns if `~/.hermes/.env` sets `HINDSIGHT_BANK_ID`) |
 
 Day-one recall must include **`world` and `experience`**. OpenClaw / Hermes / coding-agents default to observation-only recall, which is empty while observations are off — the overlays fix that.
 
