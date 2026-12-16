@@ -72,6 +72,12 @@ npx --yes --package @vectorize-io/hindsight-openclaw hindsight-openclaw-setup \
 echo "Merging Fraymus shared-bank overlay (${MODE}) into ${OPENCLAW_CONFIG}"
 python3 "${SCRIPT_DIR}/lib/merge_json.py" --in-place "${OPENCLAW_CONFIG}" "${OVERLAY}"
 
+PERSONAL_OS_OVERLAY="${SCRIPT_DIR}/examples/openclaw.fraymus.personal-os.json"
+if [[ -f "${PERSONAL_OS_OVERLAY}" ]]; then
+  echo "Merging personal-OS overlay (static bank + skipOperationalSessions)..."
+  python3 "${SCRIPT_DIR}/lib/merge_json.py" --in-place "${OPENCLAW_CONFIG}" "${PERSONAL_OS_OVERLAY}"
+fi
+
 # Pin URL/bank after merge (example JSON hardcodes localhost/fraymus) and clear
 # dynamic bank routing that would split the shared hippocampus.
 python3 - "${OPENCLAW_CONFIG}" "${HINDSIGHT_API_URL}" "${BANK_ID}" <<'PY'
@@ -98,13 +104,15 @@ print(f"Pinned OpenClaw External API → {api_url} bankId={bank_id} (static)")
 PY
 
 echo
-echo "OpenClaw → Fraymus ready."
+echo "OpenClaw → Fraymus personal OS ready."
 echo "  Config: ${OPENCLAW_CONFIG}"
 echo "  API:    ${HINDSIGHT_API_URL}"
 echo "  Bank:   ${BANK_ID} (static; dynamicBankId=false)"
 echo "  Mode:   ${MODE} (day1 = world+experience recall; consolidation = prefer observations)"
+echo "  Shape:  skipOperationalSessions=true (cron/heartbeat skip memory by default)"
 echo
 echo "NOTE: Fraymus is a single-user shared bank. Multi-user OpenClaw gateways need"
 echo "      an explicit isolation policy — do not use this static bank overlay as-is."
 echo "Restart the OpenClaw gateway so the memory slot reloads."
+echo "Next:  ./export-bot-home.sh && ./doctor-personal-os.sh"
 echo "Smoke: tell OpenClaw a unique fact, then confirm it under bank '${BANK_ID}' in the control plane."

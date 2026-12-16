@@ -1,11 +1,13 @@
 # Fraymus: personal OS memory (Hindsight + Ollama + clients)
 
-End-to-end recipe for one **shared hippocampus**:
+End-to-end recipe for one **shared hippocampus** — the Fraymus personal OS MVP
+(Orca-shaped principles, re-engineered; see **[PERSONAL-OS.md](./PERSONAL-OS.md)**):
 
 1. Hindsight Docker daemon (API `:8888`, control plane `:9999`, embedded pg0)
 2. Ollama for retain / reflect / consolidation (no cloud LLM keys)
-3. Bank **`fraymus`** from the Personal Assistant template
-4. OpenClaw + coding-agents + Hermes all pointed at the **same** URL + bank
+3. Bank **`fraymus`** from the Personal Assistant template (sole LTM)
+4. OpenClaw (day-one runtime + self-hosted channels) + coding-agents + Hermes → same URL + bank
+5. Optional **bot-home** projections (`export-bot-home.sh`) for reviewable soul/pages — not a second memory
 
 **Day one:** observations **OFF** (`HINDSIGHT_API_ENABLE_OBSERVATIONS=false`).  
 **Day N:** `./enable-consolidation.sh` turns on observations, auto-consolidation, and Knowledge Pages.
@@ -103,13 +105,25 @@ What the installers do:
 
 | Script | Action |
 |---|---|
-| `install-openclaw.sh` | `openclaw plugins install npm:@vectorize-io/hindsight-openclaw --force` → External API setup → merge [`examples/openclaw.fraymus.json`](./examples/openclaw.fraymus.json) (`dynamicBankId: false`, `bankId: fraymus`, world/experience recall) |
+| `install-openclaw.sh` | `openclaw plugins install npm:@vectorize-io/hindsight-openclaw --force` → External API setup → merge [`examples/openclaw.fraymus.json`](./examples/openclaw.fraymus.json) + [`examples/openclaw.fraymus.personal-os.json`](./examples/openclaw.fraymus.personal-os.json) (`dynamicBankId: false`, `bankId: fraymus`, `skipOperationalSessions: true`) |
 | `install-coding-agents.sh` | `npx @vectorize-io/hindsight-coding-agents install … --server self-hosted` → merge into `~/.hindsight/coding-agent.json` (`bankId: fraymus`, `manageBankConfig: false`) |
 | `install-hermes.sh` | `hermes plugins install hindsight --enable` (if CLI present) → write `~/.hermes/hindsight/config.json` (`mode: local_external`, `bank_id: fraymus`) → `hermes config set memory.provider hindsight` (activates the provider; warns if `~/.hermes/.env` sets `HINDSIGHT_BANK_ID`) |
 
 Day-one recall must include **`world` and `experience`**. OpenClaw / Hermes / coding-agents default to observation-only recall, which is empty while observations are off — the overlays fix that.
 
 Restart the OpenClaw gateway after install so the memory slot reloads.
+
+### 2b. Bot-home projection + doctor (personal OS shape)
+
+```bash
+./docker/docker-compose/ollama/export-bot-home.sh   # → ~/.fraymus/bot-home
+./docker/docker-compose/ollama/doctor-personal-os.sh
+# or: make -C docker/docker-compose/ollama export-bot-home doctor
+```
+
+`SOUL.projection.md` / `PAGES.md` are **one-way exports** from Hindsight. Edit
+missions and directives in the Control Plane, then re-export. See
+[`examples/bot-home/`](./examples/bot-home/) for Needs-you / channels runbooks.
 
 ### 3. Cross-agent verification checklist
 
@@ -156,6 +170,7 @@ Expect slower retains (`LLM_MAX_CONCURRENT=1` + observation pass). Keep a **tool
 make -C docker/docker-compose/ollama help
 make -C docker/docker-compose/ollama up pull-model bootstrap verify
 make -C docker/docker-compose/ollama install-clients
+make -C docker/docker-compose/ollama export-bot-home doctor
 make -C docker/docker-compose/ollama enable-consolidation
 ```
 
@@ -193,23 +208,30 @@ See [`.env.example`](./.env.example). Copy to `.env` in this directory (compose 
 
 | Path | Role |
 |---|---|
+| `PERSONAL-OS.md` | Product principles + Orca→Fraymus architecture (locked decisions) |
 | `docker-compose.yaml` | Sidecar Ollama + Hindsight |
 | `docker-compose.host-ollama.yaml` | Host Ollama + Hindsight |
 | `pull-model.sh` | Pull model into sidecar or `--host` |
 | `bootstrap-fraymus-bank.sh` | Import PA template → bank `fraymus` |
 | `verify-fraymus.sh` | Retain→recall smoke |
+| `export-bot-home.sh` | One-way SOUL/PAGES projections → `~/.fraymus/bot-home` |
+| `doctor-personal-os.sh` | Personal-OS invariant checks (static bank, no split brain) |
 | `install-clients.sh` | Orchestrate all three clients |
 | `install-openclaw.sh` / `install-coding-agents.sh` / `install-hermes.sh` | Per-client wiring |
 | `enable-consolidation.sh` | Observations + auto-consolidation + pages |
 | `seed-knowledge-pages.sh` | Create Knowledge Pages (idempotent by name) |
 | `examples/*.fraymus.json` | Day-one client overlays |
 | `examples/*.consolidation.json` | Post-consolidation client overlays |
+| `examples/openclaw.fraymus.personal-os.json` | Additive personal-OS OpenClaw overlay |
+| `examples/bot-home/` | Runbooks copied into bot-home exports |
 | `examples/knowledge-pages.fraymus.json` | Page seed definitions |
-| `Makefile` | `up` / `bootstrap` / `verify` / `install-clients` / `enable-consolidation` |
+| `Makefile` | `up` / `bootstrap` / `verify` / `export-bot-home` / `doctor` / … |
 | `lib/merge_json.py` | Deep-merge helper for config installs |
+| `lib/bot_home_projection.py` | Pure projection renderer (unit-tested) |
 
 ## Related
 
+- Personal OS principles: [`PERSONAL-OS.md`](./PERSONAL-OS.md)
 - Ollama tutorial: `hindsight-docs/blog/2026-03-10-run-hindsight-with-ollama.md`
 - Shared OpenClaw ↔ Claude Code guide: `hindsight-docs/guides/2026-04-20-guide-openclaw-and-claude-code-shared-memory.md`
 - Personal Assistant template: `hindsight-docs/src/data/templates/personal-assistant.json`

@@ -1,0 +1,18 @@
+{
+  "plugins": {
+    "slots": {
+      "memory": "hindsight-openclaw"
+    },
+    "entries": {
+      "hindsight-openclaw": {
+        "enabled": true,
+        "config": {
+          "dynamicBankId": false,
+          "bankId": "fraymus",
+          "memoryMode": "hybrid",
+          "skipOperationalSessions": true
+        }
+      }
+    }
+  }
+}
