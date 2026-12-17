@@ -5,19 +5,24 @@ HOST_COMPOSE_FILE ?= docker-compose.host-ollama.yaml
 
 .PHONY: help up up-host down pull-model bootstrap verify install-clients \
 	install-openclaw install-coding-agents install-hermes \
-	enable-consolidation enable-consolidation-host seed-pages status config
+	enable-consolidation enable-consolidation-host seed-pages \
+	export-bot-home doctor test-projection status config
 
 help:
-	@echo "Fraymus targets:"
+	@echo "Fraymus personal-OS targets:"
 	@echo "  make up                 # sidecar Ollama + Hindsight"
 	@echo "  make up-host            # Hindsight only (host Ollama / Metal)"
 	@echo "  make pull-model         # ollama pull gpt-oss:20b into sidecar"
 	@echo "  make bootstrap          # create bank fraymus (observations OFF)"
 	@echo "  make verify             # retain→recall smoke"
 	@echo "  make install-clients    # OpenClaw + coding-agents + Hermes"
+	@echo "  make export-bot-home    # SOUL/PAGES projections → ~/.fraymus/bot-home"
+	@echo "  make doctor             # personal-OS invariant checks"
+	@echo "  make test-projection    # unit tests for bot-home renderer"
 	@echo "  make enable-consolidation  # observations + pages (after verify)"
 	@echo "  make seed-pages         # Knowledge Pages only"
 	@echo "  make status / down / config"
+	@echo "See PERSONAL-OS.md for product principles (Orca → Fraymus)."
 
 up:
 	docker compose -f "$(COMPOSE_FILE)" up -d
@@ -67,6 +72,15 @@ enable-consolidation-host:
 
 seed-pages:
 	./seed-knowledge-pages.sh
+
+export-bot-home:
+	./export-bot-home.sh
+
+doctor:
+	./doctor-personal-os.sh
+
+test-projection:
+	cd lib && python3 -m unittest test_bot_home_projection -v
 
 status:
 	@curl -fsS --max-time 5 "$${HINDSIGHT_API_URL:-http://localhost:8888}/health" \
